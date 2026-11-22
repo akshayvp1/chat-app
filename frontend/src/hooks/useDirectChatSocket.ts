@@ -11,6 +11,7 @@ import {
 } from "../redux/slices/chatSlice";
 import { incrementGroupUnread } from "../redux/slices/groupSlice";
 import { connectSocket, socket } from "@/socket/socket";
+import axiosInstance from "@/utils/axiosInstance";
 import type {
   ChatMessage,
   Group,
@@ -130,14 +131,47 @@ export function useDirectChatSocket({
 
     connectSocket(currentUserId);
 
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+    let reconnectAttempt = 0;
+
+    function scheduleReconnect() {
+      if (reconnectTimer || !navigator.onLine) return;
+      const delay = Math.min(1000 * 2 ** reconnectAttempt, 15000);
+      reconnectAttempt += 1;
+      reconnectTimer = setTimeout(() => {
+        reconnectTimer = null;
+        connectSocket(currentUserId);
+      }, delay);
+    }
+
     function onConnect() {
+      reconnectAttempt = 0;
       requestOnlineUsers();
     }
 
-    function onDisconnect() {
+    async function onDisconnect(reason: string) {
       clearOnlineUsers();
       clearTypingTimer();
       setIsTyping(false);
+      if (reason === "io client disconnect") return;
+      if (reason === "io server disconnect") {
+        try {
+          await axiosInstance.post("/user/refresh-token");
+          connectSocket(currentUserId);
+        } catch {
+          scheduleReconnect();
+        }
+        return;
+      }
+      scheduleReconnect();
+    }
+
+    function onConnectError() {
+      scheduleReconnect();
+    }
+
+    function onOnline() {
+      connectSocket(currentUserId);
     }
 
     function onMessageSent(payload: ChatMessage) {
@@ -240,6 +274,8 @@ export function useDirectChatSocket({
 
     socket.on("connect", onConnect);
     socket.on("disconnect", onDisconnect);
+    socket.on("connect_error", onConnectError);
+    window.addEventListener("online", onOnline);
     socket.on("message_sent", onMessageSent);
     socket.on("message_delivered", onMessageDelivered);
     socket.on("receive_message", onReceiveMessage);
@@ -252,8 +288,11 @@ export function useDirectChatSocket({
     socket.on("message_error", onMessageError);
 
     return () => {
+      if (reconnectTimer) clearTimeout(reconnectTimer);
+      window.removeEventListener("online", onOnline);
       socket.off("connect", onConnect);
       socket.off("disconnect", onDisconnect);
+      socket.off("connect_error", onConnectError);
       socket.off("message_sent", onMessageSent);
       socket.off("message_delivered", onMessageDelivered);
       socket.off("receive_message", onReceiveMessage);

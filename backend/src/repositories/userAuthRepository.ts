@@ -4,16 +4,25 @@ import { IUserAuthRepository } from "../repositories/interface/IUserAuthReposito
 import { IUser, ProfileUpdate } from "../interfaces/IUser";
 import { User } from "../models/userModels";
 
+export function getMongoDuplicateField(error: unknown): "email" | "phone" | null {
+  const err = error as { code?: number; keyPattern?: Record<string, unknown>; keyValue?: Record<string, unknown> };
+  if (err?.code !== 11000) return null;
+  const keys = { ...(err.keyPattern ?? {}), ...(err.keyValue ?? {}) };
+  if ("email" in keys) return "email";
+  if ("phone" in keys) return "phone";
+  return null;
+}
+
 @injectable()
 class UserAuthRepository implements IUserAuthRepository {
   private readonly UserModel: Model<IUser> = User;
 
   async findByEmail(email: string): Promise<IUser | null> {
-    try {
-      return await this.UserModel.findOne({ email }).collation({ locale: "en", strength: 2 });
-    } catch (error) {
-      throw error;
-    }
+    return await this.UserModel.findOne({ email }).collation({ locale: "en", strength: 2 });
+  }
+
+  async findByPhone(phone: string): Promise<IUser | null> {
+    return await this.UserModel.findOne({ phone });
   }
   async createUser(userData: {
     name: string;

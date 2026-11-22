@@ -47,8 +47,12 @@ class UserAuthController implements IUserAuthController {
 
       return res.status(200).json(response);
     } catch (error) {
+      if (error instanceof RequestError) return sendRequestError(res, error);
+      console.error("[auth] Registration failed:", error);
       return sendPublicFailure(res, error, "Registration failed", 500, [
         "User already exists",
+        "Phone number already registered",
+        "Failed to send verification email. Please try again.",
       ]);
     }
   };
@@ -85,8 +89,13 @@ class UserAuthController implements IUserAuthController {
 
       return sendAuthSuccess(res, "OTP verified successfully", result.user);
     } catch (error) {
+      if (error instanceof RequestError) return sendRequestError(res, error);
+      console.error("[auth] OTP verification failed:", error);
       return sendFixedFailure(res, 400, error, "Invalid or expired OTP", [
         "Invalid OTP",
+        "OTP expired. Please register again.",
+        "User already exists",
+        "Phone number already registered",
       ]);
     }
   };
@@ -98,7 +107,12 @@ class UserAuthController implements IUserAuthController {
       await this.userAuthService.resendOtp(email);
       return sendMessageResponse(res, 200, "OTP resent successfully");
     } catch (error) {
-      return sendFixedFailure(res, 400, error, "Failed to resend OTP");
+      if (error instanceof RequestError) return sendRequestError(res, error);
+      console.error("[auth] Resend OTP failed:", error);
+      return sendFixedFailure(res, 400, error, "Failed to resend OTP", [
+        "OTP expired. Please register again.",
+        "Failed to send verification email. Please try again.",
+      ]);
     }
   };
 

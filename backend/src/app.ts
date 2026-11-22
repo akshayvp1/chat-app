@@ -2,7 +2,7 @@
 import dotenv from "dotenv";
 dotenv.config();
 
-import express, { NextFunction, Request, Response } from "express";
+import express, { ErrorRequestHandler, NextFunction, Request, Response } from "express";
 import cors from "cors";
 import mongoose from "mongoose";
 import morgan from "morgan";
@@ -97,29 +97,36 @@ async function startServer() {
       });
     });
 
-    app.use(
-      (
-        error: unknown,
-        _req: Request,
-        res: Response,
-        _next: NextFunction
-      ) => {
-        if (error instanceof RequestError) {
-          res.status(error.status).json({
-            success: false,
-            message: error.message,
-          });
-          return;
-        }
-
-        console.error("Unhandled request error:", error);
-
-        res.status(500).json({
+    const errorHandler: ErrorRequestHandler = (
+      error: unknown,
+      _req: Request,
+      res: Response,
+      _next: NextFunction
+    ): void => {
+      void _next;
+      if (error instanceof RequestError) {
+        res.status(error.status).json({
           success: false,
-          message: "Internal server error",
+          message: error.message,
         });
+        return;
       }
-    );
+
+      const err = error as { status?: number; type?: string; message?: string };
+      if (err?.type === "entity.parse.failed" || (error instanceof SyntaxError && "status" in error && error.status === 400)) {
+        res.status(400).json({ success: false, message: "Invalid request body" });
+        return;
+      }
+
+      console.error("Unhandled request error:", error);
+
+      res.status(500).json({
+        success: false,
+        message: "Internal server error",
+      });
+    };
+
+    app.use(errorHandler);
 
     server.listen(PORT, () => {
       console.log(`Server running on port ${PORT}`);

@@ -2,6 +2,7 @@ import { IUser, ProfileUpdate, PublicUser } from "../../interfaces/IUser";
 
 export interface IUserAuthRepository {
   findByEmail(email: string): Promise<IUser | null>;
+  findByPhone(phone: string): Promise<IUser | null>;
 
   createUser(userData: {
     name: string;

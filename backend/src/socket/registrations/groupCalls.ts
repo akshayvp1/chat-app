@@ -180,6 +180,12 @@ export function registerGroupCallListeners(
 
       if (!group) { socket.emit("group_call:unavailable", { callId }); return; }
 
+      const existingUserCall = await redisClient.get(`usergroupcall:${userId}`);
+      if (existingUserCall && !existingUserCall.startsWith(`${callId}:`)) {
+        socket.emit("group_call:unavailable", { callId });
+        return;
+      }
+
       const dbId = await redisClient.get(`groupcall:${callId}`);
       const activeCallId = await redisClient.get(`activegroupcall:${groupId}`);
       if (!dbId || activeCallId !== callId) { socket.emit("group_call:unavailable", { callId }); return; }
@@ -236,7 +242,17 @@ export function registerGroupCallListeners(
       io.to(`group:${groupId}`).except(userId).emit("group_call:user-left", { callId, userId });
 
       const remaining = await redisClient.sCard(`groupcall:${callId}:members`);
-      if (remaining === 0) await finalizeGroupCall(io, groupCallService, groupService, callId, groupId);
+      if (remaining === 0) {
+        await finalizeGroupCall(io, groupCallService, groupService, callId, groupId);
+      } else if (remaining <= 1) {
+        clearGroupRingingTimer(callId);
+        const timer = setTimeout(async () => {
+          removeGroupRingingTimer(callId);
+          const count = await redisClient.sCard(`groupcall:${callId}:members`);
+          if (count <= 1) await finalizeGroupCall(io, groupCallService, groupService, callId, groupId);
+        }, RING_TIMEOUT_MS);
+        setGroupRingingTimer(callId, timer);
+      }
     } catch (error) {
       console.error("group_call:leave error:", error);
     }

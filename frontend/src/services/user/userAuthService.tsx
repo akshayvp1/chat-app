@@ -94,11 +94,13 @@ async function verifyOtp(
       data: response.data,
       message: response.data.message,
     };
-  } catch {
+  } catch (error: unknown) {
     return {
       success: false,
-      message:
-        "OTP verification failed. Please try again.",
+      message: getErrorMessage(
+        error,
+        "OTP verification failed. Please try again."
+      ),
     };
   }
 }
@@ -107,10 +109,13 @@ async function resendOtp(payload: OtpResendPayload): Promise<AuthResult<{ messag
   try {
     const response = await axiosInstance.post<{ message: string }>(`${API_BASE_URL}/resend-otp`, payload);
     return { success: true, data: response.data, message: response.data.message };
-  } catch {
+  } catch (error: unknown) {
     return {
       success: false,
-      message:"Failed to resend OTP. Please try again.",
+      message: getErrorMessage(
+        error,
+        "Failed to resend OTP. Please try again."
+      ),
     };
   }
 }
@@ -120,10 +125,13 @@ async function resendOtp(payload: OtpResendPayload): Promise<AuthResult<{ messag
   try {
     const response = await axiosInstance.post<{ message: string }>(`${API_BASE_URL}/forgot-password`, payload);
     return { success: true, data: response.data, message: response.data.message };
-  } catch {
+  } catch (error: unknown) {
     return {
       success: false,
-      message: "Failed to send reset link. Please try again.",
+      message: getErrorMessage(
+        error,
+        "Failed to send reset link. Please try again."
+      ),
     };
   }
 }
@@ -145,10 +153,13 @@ async function resetPassword(
       data: response.data,
       message: response.data.message,
     };
-  } catch {
+  } catch (error: unknown) {
     return {
       success: false,
-      message: "Failed to reset password. Please try again.",
+      message: getErrorMessage(
+        error,
+        "Failed to reset password. Please try again."
+      ),
     };
   }
 }

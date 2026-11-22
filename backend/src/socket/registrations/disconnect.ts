@@ -5,10 +5,13 @@ import { directCallOwnerKey, getCallParticipants } from "../helpers";
 import { leavePresence } from "../presence";
 import {
   clearDirectDisconnectTimer,
+  clearGroupRingingTimer,
   clearRingingTimer,
   DIRECT_DISCONNECT_GRACE_MS,
   DirectCallStatus,
+  removeGroupRingingTimer,
   setDirectDisconnectTimer,
+  setGroupRingingTimer,
 } from "../state";
 import { clearSocketTyping } from "../typing";
 
@@ -108,6 +111,14 @@ async function cleanupGroupCall(
       const remaining = await redisClient.sCard(`groupcall:${callId}:members`);
       if (remaining === 0) {
         await finalizeGroupCall(callId, groupId);
+      } else if (remaining <= 1) {
+        clearGroupRingingTimer(callId);
+        const timer = setTimeout(async () => {
+          removeGroupRingingTimer(callId);
+          const count = await redisClient.sCard(`groupcall:${callId}:members`);
+          if (count <= 1) await finalizeGroupCall(callId, groupId);
+        }, 45000);
+        setGroupRingingTimer(callId, timer);
       }
     }
   } catch (error) {

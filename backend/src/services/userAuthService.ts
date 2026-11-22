@@ -1,7 +1,7 @@
 import { inject, injectable } from "tsyringe";
 import { IUserAuthService } from "../services/interface/IUserAuthService";
 import { IUser, ProfileUpdate } from "../interfaces/IUser";
-import UserAuthRepository from "../repositories/userAuthRepository";
+import UserAuthRepository, { getMongoDuplicateField } from "../repositories/userAuthRepository";
 import redisClient from "../config/redis";
 import { sendOtpMail } from "../utils/sendOtpMail";
 import { sendResetPasswordMail } from "../utils/forgotPassword";
@@ -54,48 +54,95 @@ class UserAuthService implements IUserAuthService {
       throw createServiceError(SERVICE_MESSAGES.userAlreadyExists);
     }
 
+    const existingPhone = await this.userAuthRepository.findByPhone(phone);
+    if (existingPhone) {
+      throw createServiceError(SERVICE_MESSAGES.phoneAlreadyExists);
+    }
+
     const hashedPassword = await hashPassword(password);
     const otp = createRegistrationOtp();
+    const redisKey = `register:${email}`;
 
     await redisClient.set(
-      `register:${email}`,
+      redisKey,
       JSON.stringify({ name, email, phone, password: hashedPassword, otp }),
       { EX: 300 }
     );
 
-    await sendOtpMail(email, otp);
+    try {
+      await sendOtpMail(email, otp);
+    } catch (error) {
+      await redisClient.del(redisKey).catch((cleanupError) => {
+        console.error("[auth] Failed to clean pending registration:", cleanupError);
+      });
+      console.error("[auth] Registration OTP mail failed:", error);
+      throw createServiceError(SERVICE_MESSAGES.registrationEmailFailed);
+    }
 
     return buildRegistrationResponse(name, email, phone);
   };
 
   verifyOtp = async (email: string, otp: string) => {
-    const userData = await redisClient.get(`register:${email}`);
+    const redisKey = `register:${email}`;
+    const userData = await redisClient.get(redisKey);
     if (!userData) {
-      throw createServiceError(SERVICE_MESSAGES.invalidOtp);
+      throw createServiceError(SERVICE_MESSAGES.otpExpired);
     }
 
     const { otp: storedOtp, user } = parsePendingRegistration(userData);
     assertOtpMatches(otp, storedOtp);
 
-    const createdUser = await this.userAuthRepository.createUser(user);
-    const { accessToken, refreshToken } = createAuthTokens(createdUser);
+    let createdUser: IUser;
+    try {
+      createdUser = await this.userAuthRepository.createUser(user);
+    } catch (error) {
+      const duplicateField = getMongoDuplicateField(error);
+      if (duplicateField === "email") {
+        await redisClient.del(redisKey).catch(() => undefined);
+        throw createServiceError(SERVICE_MESSAGES.userAlreadyExists);
+      }
+      if (duplicateField === "phone") {
+        throw createServiceError(SERVICE_MESSAGES.phoneAlreadyExists);
+      }
+      throw error;
+    }
 
-    await redisClient.del(`register:${email}`);
-
-    return { accessToken, refreshToken, user: createdUser };
+    try {
+      const { accessToken, refreshToken } = createAuthTokens(createdUser);
+      await redisClient.del(redisKey);
+      return { accessToken, refreshToken, user: createdUser };
+    } catch (error) {
+      await this.userAuthRepository
+        .findById(createdUser._id.toString())
+        .then(async (persisted) => {
+          if (persisted && !persisted.lastSeen) {
+            await (createdUser as { deleteOne?: () => Promise<unknown> }).deleteOne?.();
+          }
+        })
+        .catch((cleanupError) => {
+          console.error("[auth] Failed to roll back created user:", cleanupError);
+        });
+      throw error;
+    }
   };
 
   resendOtp = async (email: string) => {
-    const userData = await redisClient.get(`register:${email}`);
+    const redisKey = `register:${email}`;
+    const userData = await redisClient.get(redisKey);
     if (!userData) {
-      throw createServiceError(SERVICE_MESSAGES.userNotFound);
+      throw createServiceError(SERVICE_MESSAGES.otpExpired);
     }
 
     const otp = createRegistrationOtp();
-    await redisClient.set(`register:${email}`, replaceRegistrationOtp(userData, otp), {
+    await redisClient.set(redisKey, replaceRegistrationOtp(userData, otp), {
       EX: 300,
     });
-    await sendOtpMail(email, otp);
+    try {
+      await sendOtpMail(email, otp);
+    } catch (error) {
+      console.error("[auth] Resend OTP mail failed:", error);
+      throw createServiceError(SERVICE_MESSAGES.registrationEmailFailed);
+    }
 
     return buildOtpResentResponse();
   };
