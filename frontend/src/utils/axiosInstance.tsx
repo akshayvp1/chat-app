@@ -52,8 +52,9 @@ axiosInstance.interceptors.response.use(
         // retry original request
         return axiosInstance(originalRequest);
       } catch (refreshError) {
-        // refresh failed → logout user
-        window.location.href = "/login";
+        if (window.location.pathname !== "/login") {
+          window.location.href = "/login";
+        }
         return Promise.reject(refreshError);
       }
     }

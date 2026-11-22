@@ -35,8 +35,9 @@ export function CallProvider({ children }: { children: ReactNode }) {
   });
 
   useEffect(() => {
+    if (!currentUserId) return;
     preloadRtcConfiguration();
-  }, []);
+  }, [currentUserId]);
 
   const activeCallGroup = groups.find((group) => group._id === groupCall.groupId);
   const directCanMinimize =
